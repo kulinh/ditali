@@ -1,0 +1,26 @@
+[project]
+name = "ditali"
+version = "0.1.0"
+description = "Translate ebooks (EN/DE) into Vietnamese using local Ollama models"
+requires-python = ">=3.11"
+dependencies = [
+    "ebooklib>=0.18",
+    "beautifulsoup4>=4.12",
+    "ollama>=0.4",
+    "typer>=0.12",
+    "rich>=13",
+    "platformdirs>=4",
+]
+
+[project.scripts]
+ditali = "ditali.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
