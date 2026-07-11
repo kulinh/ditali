@@ -73,3 +73,58 @@ def tags_match(original: str, translated: str) -> bool:
 
 def strip_tags(html: str) -> str:
     return BeautifulSoup(html, "html.parser").get_text()
+
+
+class Translator:
+    def __init__(self, model: str, host: str, client=None):
+        self.model = model
+        self.host = host
+        if client is None:
+            import ollama
+
+            client = ollama.Client(host=host)
+        self.client = client
+
+    def _chat(self, system: str, user: str) -> str:
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = self.client.chat(
+                    model=self.model,
+                    messages=[
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    options={"temperature": 0.3},
+                )
+                return response.message.content or ""
+            except Exception as error:
+                last_error = error
+                time.sleep(2**attempt)
+        raise TranslationError(
+            f"Ollama request failed after 3 attempts: {last_error}"
+        ) from last_error
+
+    def _request(self, blocks: list[Block], source_lang: str) -> list[str] | None:
+        system = SYSTEM_PROMPT.format(source=LANG_NAMES[source_lang])
+        raw = self._chat(system, format_batch(blocks))
+        return parse_response(raw, len(blocks))
+
+    def translate_batch(self, blocks: list[Block], source_lang: str) -> list[Translation]:
+        for _ in range(2):  # first attempt + one batch retry
+            texts = self._request(blocks, source_lang)
+            if texts is not None and all(
+                tags_match(b.inner_html, t) for b, t in zip(blocks, texts)
+            ):
+                return [Translation(b.id, t, "ok") for b, t in zip(blocks, texts)]
+        return [self._translate_single(b, source_lang) for b in blocks]
+
+    def _translate_single(self, block: Block, source_lang: str) -> Translation:
+        texts = self._request([block], source_lang)
+        if texts is not None and tags_match(block.inner_html, texts[0]):
+            return Translation(block.id, texts[0], "ok")
+        plain = Block(block.id, block.doc_href, block.index, strip_tags(block.inner_html))
+        texts = self._request([plain], source_lang)
+        if texts is not None:
+            return Translation(block.id, strip_tags(texts[0]), "plain")
+        return Translation(block.id, block.inner_html, "kept")
