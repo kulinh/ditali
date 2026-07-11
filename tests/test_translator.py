@@ -49,3 +49,32 @@ def test_connection_error_raises_translation_error(monkeypatch):
     monkeypatch.setattr("ditali.translator.time.sleep", lambda s: None)
     with pytest.raises(TranslationError):
         make(RaisingClient()).translate_batch([blk(0, "Hello")], "en")
+
+
+def test_response_error_raises_immediately_without_retry(monkeypatch):
+    import ollama
+
+    sleeps = []
+    monkeypatch.setattr("ditali.translator.time.sleep", sleeps.append)
+
+    class ResponseErrorClient:
+        def __init__(self):
+            self.calls = 0
+
+        def chat(self, model, messages, options=None):
+            self.calls += 1
+            raise ollama.ResponseError("model not found")
+
+    client = ResponseErrorClient()
+    with pytest.raises(TranslationError):
+        make(client).translate_batch([blk(0, "Hello")], "en")
+    assert client.calls == 1
+    assert sleeps == []
+
+
+def test_connection_error_sleeps_only_between_attempts(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr("ditali.translator.time.sleep", sleeps.append)
+    with pytest.raises(TranslationError):
+        make(RaisingClient()).translate_batch([blk(0, "Hello")], "en")
+    assert sleeps == [1, 2]

@@ -99,8 +99,15 @@ class Translator:
                 )
                 return response.message.content or ""
             except Exception as error:
+                import ollama
+
+                if isinstance(error, ollama.ResponseError):
+                    raise TranslationError(
+                        f"Ollama returned an error: {error}"
+                    ) from error
                 last_error = error
-                time.sleep(2**attempt)
+                if attempt < 2:
+                    time.sleep(2**attempt)
         raise TranslationError(
             f"Ollama request failed after 3 attempts: {last_error}"
         ) from last_error
