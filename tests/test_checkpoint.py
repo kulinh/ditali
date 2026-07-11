@@ -42,6 +42,28 @@ def test_delete_removes_file(tmp_path):
     cp.delete()  # idempotent
 
 
+def test_corrupted_json_falls_back_to_fresh(tmp_path):
+    src = make_source(tmp_path)
+    cp = Checkpoint(src, model="m", directory=tmp_path / "cache")
+    path = cp.path
+    path.write_bytes(b"{not json")
+    cp2 = Checkpoint(src, model="m", directory=tmp_path / "cache")
+    assert cp2.translations == {}
+    assert cp2.stored_model is None
+    cp2.add([Translation("a#0", "x", "ok")])
+    cp3 = Checkpoint(src, model="m", directory=tmp_path / "cache")
+    assert cp3.translations["a#0"].text == "x"
+
+
+def test_missing_blocks_key_falls_back_to_fresh(tmp_path):
+    src = make_source(tmp_path)
+    cp = Checkpoint(src, model="m", directory=tmp_path / "cache")
+    cp.path.write_text('{"model": "m"}', encoding="utf-8")
+    cp2 = Checkpoint(src, model="m", directory=tmp_path / "cache")
+    assert cp2.translations == {}
+    assert cp2.stored_model is None
+
+
 def test_unicode_survives_roundtrip(tmp_path):
     src = make_source(tmp_path)
     cp = Checkpoint(src, model="m", directory=tmp_path / "cache")

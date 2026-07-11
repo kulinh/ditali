@@ -22,12 +22,18 @@ class Checkpoint:
         self.stored_model: str | None = None
         self.translations: dict[str, Translation] = {}
         if self.path.exists():
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            self.stored_model = data.get("model")
-            self.translations = {
-                block_id: Translation(block_id, entry["text"], entry["status"])
-                for block_id, entry in data["blocks"].items()
-            }
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                self.stored_model = data.get("model")
+                self.translations = {
+                    block_id: Translation(block_id, entry["text"], entry["status"])
+                    for block_id, entry in data["blocks"].items()
+                }
+            except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                # Corrupted or malformed checkpoint: fall back to a fresh
+                # state; the file is overwritten on the next save.
+                self.stored_model = None
+                self.translations = {}
 
     def add(self, translations: list[Translation]) -> None:
         for t in translations:
