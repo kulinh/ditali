@@ -44,6 +44,27 @@ def test_innermost_block_wins():
     assert blocks[3].inner_html == "Nested quote text."
 
 
+def test_parent_text_kept_when_nested_block_filtered():
+    html = "<li>Intro sentence before sublist <ul><li>7</li></ul></li>"
+    blocks = extract_blocks_from_html(html, "x.xhtml")
+    assert len(blocks) == 1
+    assert blocks[0].inner_html == "Intro sentence before sublist <ul><li>7</li></ul>"
+
+
+def test_nested_emitted_child_still_wins():
+    html = "<blockquote><p>Real text.</p></blockquote>"
+    blocks = extract_blocks_from_html(html, "x.xhtml")
+    assert len(blocks) == 1
+    assert blocks[0].inner_html == "Real text."
+
+
+def test_skip_parents_actually_exercised():
+    html = "<pre><table><td>inside pre</td></table></pre><p>outside</p>"
+    blocks = extract_blocks_from_html(html, "x.xhtml")
+    assert len(blocks) == 1
+    assert blocks[0].inner_html == "outside"
+
+
 def test_is_translatable():
     assert is_translatable("Hello")
     assert not is_translatable("   ")

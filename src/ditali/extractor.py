@@ -27,19 +27,37 @@ def is_translatable(text: str) -> bool:
 
 
 def iter_block_tags(soup: BeautifulSoup) -> Iterator[Tag]:
-    """Canonical walk: innermost BLOCK_TAGS with translatable text, doc order.
+    """Canonical walk: BLOCK_TAGS with translatable text, doc order.
+
+    A candidate is emitted iff it is not inside pre/code, its text is
+    translatable, and it contains no nested block tag that is itself
+    emitted. This is computed bottom-up (deepest candidates first, since
+    soup.find_all is pre-order so the reversed list is deepest-first) and
+    memoized by id(tag), which guarantees no overlap: if a child is
+    emitted, no ancestor is - even when the nested candidate that would
+    normally "win" gets filtered out (e.g. numeric-only text), in which
+    case the ancestor's own text is emitted instead.
 
     builder.apply_to_html re-runs this walk to match blocks by index, so any
     change here must keep extraction and re-insertion in lockstep.
     """
-    for tag in soup.find_all(BLOCK_TAGS):
-        if tag.find(BLOCK_TAGS) is not None:
-            continue
+    candidates = soup.find_all(BLOCK_TAGS)
+    emitted: dict[int, bool] = {}
+    for tag in reversed(candidates):
         if any(parent.name in SKIP_PARENTS for parent in tag.parents):
+            emitted[id(tag)] = False
             continue
         if not is_translatable(tag.get_text()):
+            emitted[id(tag)] = False
             continue
-        yield tag
+        has_emitted_nested = any(
+            emitted.get(id(nested), False) for nested in tag.find_all(BLOCK_TAGS)
+        )
+        emitted[id(tag)] = not has_emitted_nested
+
+    for tag in candidates:
+        if emitted.get(id(tag)):
+            yield tag
 
 
 def extract_blocks_from_html(html: str, doc_href: str) -> list[Block]:
