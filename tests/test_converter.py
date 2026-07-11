@@ -46,6 +46,21 @@ def test_convert_produces_epub(fake_calibre, tmp_path):
     assert out.exists()
 
 
+def test_convert_times_out(tmp_path, monkeypatch):
+    if sys.platform == "win32":
+        pytest.skip("stub script is POSIX-only")
+    exe = tmp_path / "bin" / "ebook-convert"
+    exe.parent.mkdir()
+    # Absolute path: PATH is monkeypatched to only the stub dir below.
+    exe.write_text("#!/bin/sh\n/bin/sleep 5\n")
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", str(exe.parent))
+    src = tmp_path / "book.pdf"
+    src.write_bytes(b"%PDF fake")
+    with pytest.raises(ConverterError, match="quá"):
+        convert_to_epub(src, tmp_path, timeout=0.2)
+
+
 def test_convert_raises_when_calibre_missing(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     src = tmp_path / "book.pdf"

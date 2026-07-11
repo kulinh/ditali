@@ -37,16 +37,22 @@ def find_ebook_convert() -> Path | None:
     return None
 
 
-def convert_to_epub(input_path: Path, work_dir: Path) -> Path:
+def convert_to_epub(input_path: Path, work_dir: Path, timeout: float = 1800) -> Path:
     exe = find_ebook_convert()
     if exe is None:
         raise ConverterError(INSTALL_HINT)
     output = work_dir / (input_path.stem + ".epub")
-    result = subprocess.run(
-        [str(exe), str(input_path), str(output)],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            [str(exe), str(input_path), str(output)],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ConverterError(
+            f"ebook-convert quá {int(timeout)}s không xong — file nguồn có thể bị hỏng."
+        ) from exc
     if result.returncode != 0 or not output.exists():
         raise ConverterError(
             f"ebook-convert lỗi (exit {result.returncode}):\n{result.stderr[-2000:]}"
