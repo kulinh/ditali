@@ -16,7 +16,7 @@ from .config import load_config
 from .converter import ConverterError, convert_to_epub, find_ebook_convert, needs_conversion
 from .extractor import Block, extract_blocks
 from .lang import detect_language
-from .translator import TranslationError, Translator, make_batches, strip_tags
+from .translator import LANG_NAMES, TranslationError, Translator, make_batches, strip_tags
 
 app = typer.Typer(help="Dịch ebook Anh/Đức sang tiếng Việt bằng model local (Ollama).")
 console = Console()
@@ -73,6 +73,10 @@ def run_translation(
     on_progress: Callable[[int, int], None] | None = None,
     on_warning: Callable[[str], None] | None = None,
 ) -> dict[str, int]:
+    if source_lang is not None and source_lang not in LANG_NAMES:
+        raise TranslationError(
+            f"Ngôn ngữ nguồn không hỗ trợ: {source_lang} — chỉ nhận en hoặc de."
+        )
     book = epub.read_epub(str(epub_path), options={"ignore_ncx": True})
     blocks = extract_blocks(book)
     if not blocks:
@@ -105,6 +109,12 @@ def run_translation(
     if title and title in meta_map:
         builder.set_title(book, meta_map[title])
     builder.apply_toc_titles(book, meta_map)
+    try:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise TranslationError(
+            f"Không tạo được thư mục đầu ra: {output_path.parent} ({error})"
+        ) from error
     builder.write_book(book, output_path)
 
     stats = Counter(t.status for t in cp.translations.values())
@@ -137,13 +147,16 @@ def _ensure_ready(host: str, model: str) -> None:
 
 @app.command()
 def translate(
-    input_file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True),
+    input_file: Path = typer.Argument(...),
     output: Optional[Path] = typer.Option(None, "--output", "-o", help="File hoặc thư mục đầu ra"),
     source: Optional[str] = typer.Option(None, "--from", help="Ngôn ngữ nguồn: en hoặc de"),
     model: Optional[str] = typer.Option(None, "--model", help="Model Ollama"),
     fresh: bool = typer.Option(False, "--fresh", help="Bỏ checkpoint, dịch lại từ đầu"),
 ):
     """Dịch một ebook sang tiếng Việt, xuất ra EPUB."""
+    if not input_file.is_file():
+        console.print(f"[red]Không tìm thấy file: {input_file}[/]")
+        raise typer.Exit(1)
     if source is not None and source not in ("en", "de"):
         console.print("[red]--from chỉ nhận en hoặc de[/]")
         raise typer.Exit(2)

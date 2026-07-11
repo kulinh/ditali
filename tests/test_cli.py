@@ -1,8 +1,9 @@
 import pytest
 from ebooklib import ITEM_DOCUMENT, epub
+from typer.testing import CliRunner
 
 from ditali.checkpoint import Checkpoint
-from ditali.cli import detect_source_language, resolve_output, run_translation
+from ditali.cli import app, detect_source_language, resolve_output, run_translation
 from ditali.extractor import extract_blocks
 from ditali.translator import Translation, TranslationError, Translator
 from tests.fakes import FakeOllamaClient, RaisingClient
@@ -108,6 +109,49 @@ def test_resume_skips_blocks_already_in_checkpoint(sample_epub, tmp_path):
         checkpoint_dir=cp_dir,
     )
     assert "SEEDED" in all_text(tmp_path / "o.epub")
+
+
+def test_model_mismatch_warns(sample_epub, tmp_path):
+    cp_dir = tmp_path / "cp"
+    book = epub.read_epub(str(sample_epub), options={"ignore_ncx": True})
+    first_block = extract_blocks(book)[0]
+    cp = Checkpoint(sample_epub, model="other-model", directory=cp_dir)
+    cp.add([Translation(first_block.id, "SEEDED", "ok")])
+
+    warnings = []
+    stats = run_translation(
+        sample_epub, tmp_path / "o.epub", make_translator(), "en", False,
+        checkpoint_dir=cp_dir,
+        on_warning=warnings.append,
+    )
+    assert len(warnings) == 1
+    assert "other-model" in warnings[0] and "fake" in warnings[0]
+    assert (tmp_path / "o.epub").exists()
+    assert stats["ok"] > 0
+
+
+def test_run_translation_creates_output_dir(sample_epub, tmp_path):
+    out = tmp_path / "new" / "sub" / "o.epub"
+    run_translation(
+        sample_epub, out, make_translator(), "en", False,
+        checkpoint_dir=tmp_path / "cp",
+    )
+    assert out.exists()
+
+
+def test_invalid_source_lang_raises(sample_epub, tmp_path):
+    with pytest.raises(TranslationError):
+        run_translation(
+            sample_epub, tmp_path / "o.epub", make_translator(), "fr", False,
+            checkpoint_dir=tmp_path / "cp",
+        )
+
+
+def test_translate_missing_input_gives_vietnamese_error(tmp_path):
+    runner = CliRunner()
+    result = runner.invoke(app, ["translate", str(tmp_path / "nonexistent.epub")])
+    assert result.exit_code == 1
+    assert "Không tìm thấy file" in result.output
 
 
 def test_fresh_retranslates_everything(sample_epub, tmp_path):
