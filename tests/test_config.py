@@ -1,6 +1,6 @@
-from pathlib import Path
+import pytest
 
-from ditali.config import Config, DEFAULT_HOST, DEFAULT_MODEL, load_config
+from ditali.config import Config, ConfigError, DEFAULT_HOST, DEFAULT_MODEL, load_config
 
 
 def test_defaults_when_file_missing(tmp_path):
@@ -22,3 +22,10 @@ def test_partial_toml_keeps_defaults(tmp_path):
     cfg = load_config(p)
     assert cfg.model == "llama3"
     assert cfg.ollama_host == DEFAULT_HOST
+
+
+def test_malformed_toml_raises_config_error(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_bytes(b"model = [")
+    with pytest.raises(ConfigError, match=str(p)):
+        load_config(p)

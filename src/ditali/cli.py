@@ -12,7 +12,7 @@ from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, T
 
 from . import builder
 from .checkpoint import Checkpoint
-from .config import load_config
+from .config import ConfigError, load_config
 from .converter import ConverterError, convert_to_epub, find_ebook_convert, needs_conversion
 from .extractor import Block, extract_blocks
 from .lang import detect_language
@@ -29,6 +29,19 @@ def resolve_output(input_file: Path, output: Path | None) -> Path:
     if output.is_dir():
         return output / default_name
     return output
+
+
+def is_same_file(input_file: Path, output_path: Path) -> bool:
+    """True if output_path resolves to the same file as input_file.
+
+    Path.resolve() equality alone misses case-only differences on
+    case-insensitive filesystems (e.g. macOS APFS), where two differently
+    cased paths point at the same inode. os.path.samefile catches that,
+    but only when output_path actually exists.
+    """
+    if output_path.resolve() == input_file.resolve():
+        return True
+    return output_path.exists() and output_path.samefile(input_file)
 
 
 def detect_source_language(book: epub.EpubBook, blocks: list[Block]) -> str:
@@ -77,13 +90,21 @@ def run_translation(
         raise TranslationError(
             f"Ngôn ngữ nguồn không hỗ trợ: {source_lang} — chỉ nhận en hoặc de."
         )
-    book = epub.read_epub(str(epub_path), options={"ignore_ncx": True})
+    try:
+        book = epub.read_epub(str(epub_path), options={"ignore_ncx": True})
+    except Exception as error:
+        raise TranslationError(
+            f"Không đọc được file EPUB (file hỏng?): {error}"
+        ) from error
     blocks = extract_blocks(book)
     if not blocks:
         raise TranslationError("Không tìm thấy văn bản nào để dịch trong file này.")
     lang = source_lang or detect_source_language(book, blocks)
 
-    cp = Checkpoint(checkpoint_key_path or epub_path, translator.model, directory=checkpoint_dir)
+    try:
+        cp = Checkpoint(checkpoint_key_path or epub_path, translator.model, directory=checkpoint_dir)
+    except OSError as error:
+        raise TranslationError(f"Không đọc được file: {error}") from error
     if fresh:
         cp.delete()
     elif cp.stored_model and cp.stored_model != translator.model and on_warning:
@@ -115,7 +136,10 @@ def run_translation(
         raise TranslationError(
             f"Không tạo được thư mục đầu ra: {output_path.parent} ({error})"
         ) from error
-    builder.write_book(book, output_path)
+    try:
+        builder.write_book(book, output_path)
+    except OSError as error:
+        raise TranslationError(f"Không ghi được file đầu ra: {error}") from error
 
     stats = Counter(t.status for t in cp.translations.values())
     kept_ids = [bid for bid, t in cp.translations.items() if t.status == "kept"]
@@ -160,10 +184,14 @@ def translate(
     if source is not None and source not in ("en", "de"):
         console.print("[red]--from chỉ nhận en hoặc de[/]")
         raise typer.Exit(2)
-    cfg = load_config()
+    try:
+        cfg = load_config()
+    except ConfigError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(1)
     chosen_model = model or cfg.model
     output_path = resolve_output(input_file, output)
-    if output_path.resolve() == input_file.resolve():
+    if is_same_file(input_file, output_path):
         console.print("[red]Không ghi đè file gốc — chọn đường dẫn khác với -o.[/]")
         raise typer.Exit(1)
 
@@ -226,7 +254,11 @@ def check(
     model: Optional[str] = typer.Option(None, "--model", help="Model Ollama cần kiểm tra"),
 ):
     """Kiểm tra môi trường: Ollama, model, Calibre."""
-    cfg = load_config()
+    try:
+        cfg = load_config()
+    except ConfigError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(1)
     chosen_model = model or cfg.model
     problems = 0
 

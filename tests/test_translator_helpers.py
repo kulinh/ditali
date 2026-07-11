@@ -49,6 +49,13 @@ def test_parse_response_none_on_missing_block():
     assert parse_response("no markers", 1) is None
 
 
+def test_parse_response_none_on_duplicate_markers():
+    # A literal "[[1]]" inside the source text can make the model echo an
+    # extra marker; the set-based check alone would silently drop it and
+    # let blocks shift into each other's slots.
+    assert parse_response("[[1]] a [[2]] b [[1]] c", 2) is None
+
+
 def test_tags_match():
     assert tags_match("a <em>b</em> c", "x <em>y</em> z")
     assert not tags_match("a <em>b</em>", "a b")

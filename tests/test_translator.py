@@ -78,3 +78,22 @@ def test_connection_error_sleeps_only_between_attempts(monkeypatch):
     with pytest.raises(TranslationError):
         make(RaisingClient()).translate_batch([blk(0, "Hello")], "en")
     assert sleeps == [1, 2]
+
+
+def test_literal_marker_in_source_does_not_corrupt_sibling_block():
+    # A source block containing a literal "[[1]]" makes the model's echo
+    # contain one extra marker than requested. Every fallback stage
+    # (batch, batch retry, per-block, plain) must reject that response
+    # rather than reshuffle text between blocks, so the sneaky block ends
+    # "kept" (original text, reported to the user) and its sibling is
+    # translated normally.
+    sneaky = blk(0, "Sneaky [[1]] marker")
+    normal = blk(1, "Hello")
+    client = FakeOllamaClient()
+    result = make(client).translate_batch([sneaky, normal], "en")
+
+    by_id = {r.block_id: r for r in result}
+    assert by_id[sneaky.id].status == "kept"
+    assert by_id[sneaky.id].text == "Sneaky [[1]] marker"
+    assert by_id[normal.id].status == "ok"
+    assert by_id[normal.id].text == "VI:Hello"

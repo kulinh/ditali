@@ -56,7 +56,13 @@ def format_batch(blocks: list[Block]) -> str:
 
 
 def parse_response(text: str, count: int) -> list[str] | None:
-    found = {int(n): t.strip() for n, t in MARKER_RE.findall(text)}
+    matches = MARKER_RE.findall(text)
+    if len(matches) != count:
+        # A literal "[[n]]" in the source text can make the model echo an
+        # extra marker; a dict/set comprehension would silently collapse
+        # or drop entries and reshuffle text across blocks. Reject instead.
+        return None
+    found = {int(n): t.strip() for n, t in matches}
     if set(found) != set(range(1, count + 1)):
         return None
     return [found[i] for i in range(1, count + 1)]

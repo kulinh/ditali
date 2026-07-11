@@ -11,6 +11,10 @@ DEFAULT_MODEL = "gemma3:12b"
 DEFAULT_HOST = "http://localhost:11434"
 
 
+class ConfigError(Exception):
+    pass
+
+
 @dataclass
 class Config:
     model: str = DEFAULT_MODEL
@@ -29,7 +33,10 @@ def load_config(path: Path | None = None) -> Config:
     path = path or config_path()
     if not path.exists():
         return Config()
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"File cấu hình lỗi cú pháp: {path} ({error})") from error
     return Config(
         model=data.get("model", DEFAULT_MODEL),
         ollama_host=data.get("ollama_host", DEFAULT_HOST),

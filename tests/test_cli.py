@@ -1,9 +1,11 @@
+import sys
+
 import pytest
 from ebooklib import ITEM_DOCUMENT, epub
 from typer.testing import CliRunner
 
 from ditali.checkpoint import Checkpoint
-from ditali.cli import app, detect_source_language, resolve_output, run_translation
+from ditali.cli import app, detect_source_language, is_same_file, resolve_output, run_translation
 from ditali.extractor import extract_blocks
 from ditali.translator import Translation, TranslationError, Translator
 from tests.fakes import FakeOllamaClient, RaisingClient
@@ -35,6 +37,40 @@ def test_resolve_output_directory(tmp_path):
 def test_resolve_output_explicit_file(tmp_path):
     inp = tmp_path / "sach.epub"
     assert resolve_output(inp, tmp_path / "x.epub") == tmp_path / "x.epub"
+
+
+def test_is_same_file_true_for_identical_path(tmp_path):
+    inp = tmp_path / "sach.epub"
+    inp.write_text("data")
+    assert is_same_file(inp, inp) is True
+
+
+def test_is_same_file_false_for_different_files(tmp_path):
+    inp = tmp_path / "sach.epub"
+    out = tmp_path / "sach.vi.epub"
+    inp.write_text("data")
+    out.write_text("other")
+    assert is_same_file(inp, out) is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_is_same_file_true_via_symlink(tmp_path):
+    # Simulates a case-insensitive filesystem (e.g. macOS APFS) where
+    # output_path.resolve() == input_file.resolve() would miss the collision
+    # because the paths differ only in case; a symlink is a portable stand-in
+    # that also points at the same underlying inode.
+    inp = tmp_path / "Sach.epub"
+    inp.write_text("data")
+    out = tmp_path / "sach.epub"
+    out.symlink_to(inp)
+    assert is_same_file(inp, out) is True
+
+
+def test_is_same_file_false_when_output_does_not_exist(tmp_path):
+    inp = tmp_path / "sach.epub"
+    inp.write_text("data")
+    out = tmp_path / "does-not-exist.epub"
+    assert is_same_file(inp, out) is False
 
 
 def test_detect_language_from_metadata(sample_epub):
@@ -152,6 +188,74 @@ def test_translate_missing_input_gives_vietnamese_error(tmp_path):
     result = runner.invoke(app, ["translate", str(tmp_path / "nonexistent.epub")])
     assert result.exit_code == 1
     assert "Không tìm thấy file" in result.output
+
+
+def test_translate_malformed_config_gives_vietnamese_error(sample_epub, monkeypatch):
+    import ditali.cli as cli_module
+    from ditali.config import ConfigError
+
+    def boom():
+        raise ConfigError("File cấu hình lỗi cú pháp: /fake/config.toml")
+
+    monkeypatch.setattr(cli_module, "load_config", boom)
+    runner = CliRunner()
+    result = runner.invoke(app, ["translate", str(sample_epub)])
+    assert result.exit_code == 1
+    assert "lỗi cú pháp" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_check_malformed_config_gives_vietnamese_error(monkeypatch):
+    import ditali.cli as cli_module
+    from ditali.config import ConfigError
+
+    def boom():
+        raise ConfigError("File cấu hình lỗi cú pháp: /fake/config.toml")
+
+    monkeypatch.setattr(cli_module, "load_config", boom)
+    runner = CliRunner()
+    result = runner.invoke(app, ["check"])
+    assert result.exit_code == 1
+    assert "lỗi cú pháp" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_run_translation_corrupt_epub_raises_translation_error(tmp_path):
+    bad = tmp_path / "corrupt.epub"
+    bad.write_bytes(b"garbage")
+    with pytest.raises(TranslationError, match="EPUB"):
+        run_translation(
+            bad, tmp_path / "o.epub", make_translator(), None, False,
+            checkpoint_dir=tmp_path / "cp",
+        )
+
+
+def test_run_translation_unreadable_input_raises_translation_error(sample_epub, tmp_path, monkeypatch):
+    import ditali.checkpoint as checkpoint_module
+
+    def boom(path):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(checkpoint_module, "file_key", boom)
+    with pytest.raises(TranslationError, match="đọc"):
+        run_translation(
+            sample_epub, tmp_path / "o.epub", make_translator(), "en", False,
+            checkpoint_dir=tmp_path / "cp",
+        )
+
+
+def test_run_translation_write_failure_raises_translation_error(sample_epub, tmp_path, monkeypatch):
+    import ditali.cli as cli_module
+
+    def boom(book, output_path):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cli_module.builder, "write_book", boom)
+    with pytest.raises(TranslationError, match="ghi"):
+        run_translation(
+            sample_epub, tmp_path / "o.epub", make_translator(), "en", False,
+            checkpoint_dir=tmp_path / "cp",
+        )
 
 
 def test_fresh_retranslates_everything(sample_epub, tmp_path):
