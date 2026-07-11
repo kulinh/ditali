@@ -1,0 +1,66 @@
+from ebooklib import epub
+
+from ditali.extractor import Block, extract_blocks, extract_blocks_from_html, is_translatable
+
+HTML = (
+    "<html><body>"
+    "<h1>Title</h1>"
+    "<p>First <em>styled</em> paragraph.</p>"
+    "<p>   </p>"
+    "<ul><li>An item</li><li>42</li></ul>"
+    '<pre><code>x = 1</code></pre>'
+    "<blockquote><p>Nested quote text.</p></blockquote>"
+    "</body></html>"
+)
+
+
+def test_extracts_translatable_blocks_in_order():
+    blocks = extract_blocks_from_html(HTML, "ch.xhtml")
+    htmls = [b.inner_html for b in blocks]
+    assert htmls == [
+        "Title",
+        "First <em>styled</em> paragraph.",
+        "An item",
+        "Nested quote text.",
+    ]
+
+
+def test_block_ids_are_href_hash_index():
+    blocks = extract_blocks_from_html(HTML, "ch.xhtml")
+    assert [b.id for b in blocks] == [f"ch.xhtml#{i}" for i in range(4)]
+    assert blocks[0] == Block(id="ch.xhtml#0", doc_href="ch.xhtml", index=0, inner_html="Title")
+
+
+def test_skips_pre_code_empty_and_numeric():
+    blocks = extract_blocks_from_html(HTML, "ch.xhtml")
+    joined = " ".join(b.inner_html for b in blocks)
+    assert "x = 1" not in joined
+    assert "42" not in joined
+
+
+def test_innermost_block_wins():
+    # blockquote>p: only the p is a block, not the blockquote
+    blocks = extract_blocks_from_html(HTML, "ch.xhtml")
+    assert blocks[3].inner_html == "Nested quote text."
+
+
+def test_is_translatable():
+    assert is_translatable("Hello")
+    assert not is_translatable("   ")
+    assert not is_translatable("42")
+    assert not is_translatable("§ 12.3")
+
+
+def test_extract_blocks_from_sample_epub(sample_epub):
+    book = epub.read_epub(str(sample_epub), options={"ignore_ncx": True})
+    blocks = extract_blocks(book)
+    texts = [b.inner_html for b in blocks]
+    assert "The cat sat on the mat." in texts
+    assert 'It was <em>very</em> happy, see the <a href="ch2.xhtml">note</a>.' in texts
+    assert "First item of the list" in texts
+    # pre/code and numeric li skipped
+    joined = " ".join(texts)
+    assert "keep me" not in joined
+    assert "42" not in [t.strip() for t in texts]
+    # nav document skipped: no duplicate "Chapter One" beyond the h1s
+    assert texts.count("Chapter One") == 1
