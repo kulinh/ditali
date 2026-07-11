@@ -64,6 +64,15 @@ def test_missing_blocks_key_falls_back_to_fresh(tmp_path):
     assert cp2.stored_model is None
 
 
+def test_invalid_utf8_falls_back_to_fresh(tmp_path):
+    src = make_source(tmp_path)
+    cp = Checkpoint(src, model="m", directory=tmp_path / "cache")
+    cp.path.write_bytes(b"\xc4\x90\xc3")  # truncated mid multi-byte character
+    cp2 = Checkpoint(src, model="m", directory=tmp_path / "cache")
+    assert cp2.translations == {}
+    assert cp2.stored_model is None
+
+
 def test_unicode_survives_roundtrip(tmp_path):
     src = make_source(tmp_path)
     cp = Checkpoint(src, model="m", directory=tmp_path / "cache")

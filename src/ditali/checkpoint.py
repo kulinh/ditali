@@ -29,9 +29,10 @@ class Checkpoint:
                     block_id: Translation(block_id, entry["text"], entry["status"])
                     for block_id, entry in data["blocks"].items()
                 }
-            except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
-                # Corrupted or malformed checkpoint: fall back to a fresh
-                # state; the file is overwritten on the next save.
+            except (ValueError, KeyError, TypeError, AttributeError):
+                # Corrupted or malformed checkpoint (ValueError covers both
+                # json.JSONDecodeError and UnicodeDecodeError): fall back to a
+                # fresh state; the file is overwritten on the next save.
                 self.stored_model = None
                 self.translations = {}
 
