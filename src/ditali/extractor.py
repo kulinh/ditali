@@ -26,37 +26,45 @@ def is_translatable(text: str) -> bool:
     return any(ch.isalpha() for ch in text)
 
 
+def _has_direct_text(tag: Tag) -> bool:
+    """True if tag has translatable text not inside any nested block tag."""
+    for text_node in tag.find_all(string=True):
+        node = text_node.parent
+        inside_nested_block = False
+        while node is not None and node is not tag:
+            if node.name in BLOCK_TAGS:
+                inside_nested_block = True
+                break
+            node = node.parent
+        if not inside_nested_block and is_translatable(str(text_node)):
+            return True
+    return False
+
+
 def iter_block_tags(soup: BeautifulSoup) -> Iterator[Tag]:
     """Canonical walk: BLOCK_TAGS with translatable text, doc order.
 
-    A candidate is emitted iff it is not inside pre/code, its text is
-    translatable, and it contains no nested block tag that is itself
-    emitted. This is computed bottom-up (deepest candidates first, since
-    soup.find_all is pre-order so the reversed list is deepest-first) and
-    memoized by id(tag), which guarantees no overlap: if a child is
-    emitted, no ancestor is - even when the nested candidate that would
-    normally "win" gets filtered out (e.g. numeric-only text), in which
-    case the ancestor's own text is emitted instead.
+    A candidate is emitted if it is not inside pre/code, its text is
+    translatable, and it is either a leaf (no nested block tags) or has
+    translatable direct text of its own. Once a tag is emitted its whole
+    subtree is claimed, so no descendant is also emitted (no overlap).
+    Parents that merely wrap emitted children (e.g. blockquote > p with no
+    direct text) are skipped; parents whose nested blocks are all filtered
+    out, or that mix direct text with nested blocks, are emitted whole.
 
     builder.apply_to_html re-runs this walk to match blocks by index, so any
     change here must keep extraction and re-insertion in lockstep.
     """
-    candidates = soup.find_all(BLOCK_TAGS)
-    emitted: dict[int, bool] = {}
-    for tag in reversed(candidates):
+    claimed: set[int] = set()
+    for tag in soup.find_all(BLOCK_TAGS):
+        if any(id(parent) in claimed for parent in tag.parents):
+            continue
         if any(parent.name in SKIP_PARENTS for parent in tag.parents):
-            emitted[id(tag)] = False
             continue
         if not is_translatable(tag.get_text()):
-            emitted[id(tag)] = False
             continue
-        has_emitted_nested = any(
-            emitted.get(id(nested), False) for nested in tag.find_all(BLOCK_TAGS)
-        )
-        emitted[id(tag)] = not has_emitted_nested
-
-    for tag in candidates:
-        if emitted.get(id(tag)):
+        if tag.find(BLOCK_TAGS) is None or _has_direct_text(tag):
+            claimed.add(id(tag))
             yield tag
 
 

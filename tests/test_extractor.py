@@ -51,6 +51,13 @@ def test_parent_text_kept_when_nested_block_filtered():
     assert blocks[0].inner_html == "Intro sentence before sublist <ul><li>7</li></ul>"
 
 
+def test_parent_with_direct_text_and_emitted_child():
+    html = "<li>Intro sentence: <ul><li>Sub A</li><li>7</li></ul></li>"
+    blocks = extract_blocks_from_html(html, "x.xhtml")
+    assert len(blocks) == 1
+    assert blocks[0].inner_html == "Intro sentence: <ul><li>Sub A</li><li>7</li></ul>"
+
+
 def test_nested_emitted_child_still_wins():
     html = "<blockquote><p>Real text.</p></blockquote>"
     blocks = extract_blocks_from_html(html, "x.xhtml")
