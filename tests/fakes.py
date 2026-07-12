@@ -32,3 +32,23 @@ class FakeOllamaClient:
 class RaisingClient:
     def chat(self, model, messages, options=None):
         raise ConnectionError("connection refused")
+
+
+class FakeVoxEngine:
+    """Stand-in for voxcpm.VoxCPM: returns 0.1s of silence per call.
+
+    Raises RuntimeError when the text contains any marker in `fail_texts`.
+    """
+
+    def __init__(self, fail_texts=()):
+        self.tts_model = SimpleNamespace(sample_rate=16000)
+        self.fail_texts = tuple(fail_texts)
+        self.calls = []
+
+    def generate(self, text, **kwargs):
+        self.calls.append(text)
+        if any(marker in text for marker in self.fail_texts):
+            raise RuntimeError("synthesis failed")
+        import numpy as np
+
+        return np.zeros(1600, dtype=np.float32)
