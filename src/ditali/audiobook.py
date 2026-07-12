@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import itertools
 import shutil
+import subprocess
 import wave
 from pathlib import Path
 
@@ -84,3 +86,50 @@ def ffmetadata(
             f"title={_escape(name)}",
         ]
     return "\n".join(lines) + "\n"
+
+
+def build_m4b(
+    wavs: list[tuple[Path, int]],
+    chapter_titles: list[str],
+    output: Path,
+    work_dir: Path,
+    title: str | None = None,
+    author: str | None = None,
+    timeout: float = 3600,
+) -> None:
+    """Concat segment wavs (same format) into one AAC .m4b with chapters."""
+    exe = find_ffmpeg()
+    if exe is None:
+        raise AudiobookError(FFMPEG_HINT)
+
+    concat = work_dir / "concat.txt"
+    quoted = [str(p).replace("'", "'\\''") for p, _ in wavs]
+    concat.write_text("".join(f"file '{q}'\n" for q in quoted), encoding="utf-8")
+
+    marks: list[tuple[str, int, int]] = []
+    cursor = 0
+    for chapter_index, group in itertools.groupby(wavs, key=lambda entry: entry[1]):
+        start = cursor
+        for path, _ in group:
+            cursor += wav_duration_ms(path)
+        marks.append((chapter_titles[chapter_index], start, cursor))
+    meta = work_dir / "ffmetadata.txt"
+    meta.write_text(ffmetadata(title, author, marks), encoding="utf-8")
+
+    cmd = [
+        str(exe), "-y",
+        "-f", "concat", "-safe", "0", "-i", str(concat),
+        "-i", str(meta), "-map_metadata", "1",
+        "-c:a", "aac", "-b:a", "64k",
+        "-f", "ipod", str(output),
+    ]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        raise AudiobookError(
+            f"ffmpeg quá {int(timeout)}s không xong — thử lại hoặc kiểm tra dung lượng đĩa."
+        ) from exc
+    if result.returncode != 0 or not output.exists():
+        raise AudiobookError(
+            f"ffmpeg lỗi (exit {result.returncode}):\n{result.stderr[-2000:]}"
+        )
