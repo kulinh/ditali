@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import shutil
+import wave
+from pathlib import Path
+
+FFMPEG_HINT = (
+    "Không tìm thấy ffmpeg — cần để đóng gói audiobook M4B. "
+    "Cài bằng: brew install ffmpeg (macOS) hoặc tải từ https://ffmpeg.org/download.html"
+)
+
+EXTRA_SEARCH_DIRS = [
+    Path("/opt/homebrew/bin"),
+    Path("/usr/local/bin"),
+    Path("C:/Program Files/ffmpeg/bin"),
+]
+
+
+class AudiobookError(Exception):
+    pass
+
+
+def find_ffmpeg() -> Path | None:
+    found = shutil.which("ffmpeg")
+    if found:
+        return Path(found)
+    for directory in EXTRA_SEARCH_DIRS:
+        for name in ("ffmpeg", "ffmpeg.exe"):
+            candidate = directory / name
+            if candidate.exists():
+                return candidate
+    return None
+
+
+def write_wav(path: Path, samples, rate: int) -> None:
+    """Write mono float samples in [-1, 1] as 16-bit PCM."""
+    import numpy as np
+
+    data = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
+    pcm = (data * 32767).astype(np.int16)
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes(pcm.tobytes())
+
+
+def write_silence(path: Path, rate: int, ms: int = 500) -> None:
+    frames = int(rate * ms / 1000)
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes(b"\x00\x00" * frames)
+
+
+def wav_duration_ms(path: Path) -> int:
+    with wave.open(str(path), "rb") as f:
+        return round(f.getnframes() * 1000 / f.getframerate())
+
+
+def _escape(value: str) -> str:
+    # ffmetadata: escape '=', ';', '#', '\' and newline with backslash.
+    value = value.replace("\\", "\\\\")
+    for ch in "=;#\n":
+        value = value.replace(ch, f"\\{ch}")
+    return value
+
+
+def ffmetadata(
+    title: str | None, author: str | None, chapter_marks: list[tuple[str, int, int]]
+) -> str:
+    lines = [";FFMETADATA1"]
+    if title:
+        lines.append(f"title={_escape(title)}")
+    if author:
+        lines.append(f"artist={_escape(author)}")
+    for name, start, end in chapter_marks:
+        lines += [
+            "[CHAPTER]",
+            "TIMEBASE=1/1000",
+            f"START={start}",
+            f"END={end}",
+            f"title={_escape(name)}",
+        ]
+    return "\n".join(lines) + "\n"
