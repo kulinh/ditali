@@ -10,7 +10,7 @@ MAX_CHARS = 600
 
 # A sentence: text up to terminal punctuation (plus closing quotes/brackets),
 # or a trailing punctuation-less remainder (headings, list items).
-_SENTENCE_RE = re.compile(r"""[^.!?…]*[.!?…]+[\"'"')\]]*\s*|[^.!?…]+$""", re.S)
+_SENTENCE_RE = re.compile(r"[^.!?…]*[.!?…]+[\"'”’)\]]*\s*|[^.!?…]+$", re.S)
 
 
 @dataclass(frozen=True)

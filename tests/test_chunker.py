@@ -18,6 +18,12 @@ def test_split_sentences_keeps_closing_quotes():
     assert split_sentences('He said "go." Then left.') == ['He said "go."', "Then left."]
 
 
+def test_split_sentences_keeps_curly_closing_quotes():
+    text = 'He said ”go.” Then left.'
+    expected = ['He said ”go.”', 'Then left.']
+    assert split_sentences(text) == expected
+
+
 def test_chunk_respects_max_chars():
     sentences = " ".join(f"Sentence number {i}." for i in range(50))
     blocks = [make_block("ch1.xhtml", 0, sentences)]
