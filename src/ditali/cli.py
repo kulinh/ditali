@@ -11,11 +11,21 @@ from rich.console import Console
 from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn, TimeRemainingColumn
 
 from . import builder
-from .checkpoint import Checkpoint
+from .audiobook import (
+    FFMPEG_HINT,
+    AudiobookError,
+    build_m4b,
+    find_ffmpeg,
+    write_silence,
+    write_wav,
+)
+from .checkpoint import AudioCache, Checkpoint
+from .chunker import chunk_blocks
 from .config import ConfigError, load_config
 from .converter import ConverterError, convert_to_epub, find_ebook_convert, needs_conversion
 from .extractor import Block, extract_blocks
 from .lang import detect_language
+from .speaker import TTS_INSTALL_HINT, Speaker, SpeakerError, bundled_voice, resolve_voice
 from .translator import LANG_NAMES, TranslationError, Translator, make_batches, strip_tags
 
 app = typer.Typer(help="Dịch ebook Anh/Đức sang tiếng Việt bằng model local (Ollama).")
@@ -149,6 +159,134 @@ def run_translation(
     return result
 
 
+def resolve_speak_output(input_file: Path, output: Path | None) -> Path:
+    default_name = input_file.stem + ".m4b"
+    if output is None:
+        return input_file.with_name(default_name)
+    if output.is_dir():
+        return output / default_name
+    return output
+
+
+def detect_speak_language(book: epub.EpubBook, blocks: list[Block]) -> str:
+    # Newest entry wins: ebooklib's set_language() appends rather than
+    # replaces, so books touched by other tools can carry several entries.
+    meta = book.get_metadata("DC", "language")
+    for value, _ in reversed(meta or []):
+        code = str(value)[:2].lower()
+        if code in ("vi", "en", "de"):
+            return code
+    guess = detect_language([strip_tags(b.inner_html) for b in blocks[:10]])
+    if guess:
+        return guess
+    raise SpeakerError(
+        "Không xác định được ngôn ngữ sách — chạy lại với --lang vi, en hoặc de."
+    )
+
+
+def run_speak(
+    epub_path: Path,
+    output_path: Path,
+    speaker: Speaker,
+    lang: str | None,
+    fresh: bool,
+    checkpoint_key_path: Path | None = None,
+    cache_directory: Path | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+    on_warning: Callable[[str], None] | None = None,
+    abort_after: int = 5,
+) -> dict:
+    try:
+        book = epub.read_epub(str(epub_path), options={"ignore_ncx": True})
+    except Exception as error:
+        raise SpeakerError(f"Không đọc được file EPUB (file hỏng?): {error}") from error
+    blocks = extract_blocks(book)
+    if not blocks:
+        raise SpeakerError("Không tìm thấy văn bản nào để đọc trong file này.")
+    lang = lang or detect_speak_language(book, blocks)
+
+    if speaker.voice_wav is None:
+        voice = bundled_voice(lang)
+        if voice:
+            speaker.voice_wav, speaker.voice_text = voice
+        elif on_warning:
+            on_warning(
+                f"Chưa có giọng mẫu đóng gói cho '{lang}' — giọng đọc có thể thay đổi "
+                "giữa các đoạn. Dùng --voice/--voice-text để cố định giọng."
+            )
+
+    chapters, segments = chunk_blocks(blocks)
+    params = {"model": speaker.model_id, "voice": str(speaker.voice_wav or ""), "lang": lang}
+    try:
+        cache = AudioCache(checkpoint_key_path or epub_path, params, directory=cache_directory)
+        if fresh:
+            cache.delete()
+            cache = AudioCache(
+                checkpoint_key_path or epub_path, params, directory=cache_directory
+            )
+    except OSError as error:
+        raise SpeakerError(f"Không đọc được file: {error}") from error
+
+    pending = [s for s in segments if not cache.has(s.id)]
+    total = len(segments)
+    done = total - len(pending)
+    if on_progress:
+        on_progress(done, total)
+    if pending:
+        # Load the engine before the loop: a missing/broken install must
+        # abort the run, not turn every segment into silence.
+        sample_rate = speaker.sample_rate
+    consecutive = 0
+    for segment in pending:
+        try:
+            wav = speaker.synthesize(segment.text)
+            write_wav(cache.wav_path(segment.id), wav, sample_rate)
+            consecutive = 0
+        except SpeakerError as error:
+            consecutive += 1
+            if consecutive >= abort_after:
+                raise SpeakerError(
+                    f"TTS hỏng {abort_after} đoạn liên tiếp, dừng lại — "
+                    f"tiến độ đã lưu. Lỗi cuối: {error}"
+                ) from error
+            write_silence(cache.wav_path(segment.id), sample_rate)
+            cache.mark_failed(segment.id)
+        done += 1
+        if on_progress:
+            on_progress(done, total)
+
+    title_meta = book.get_metadata("DC", "title")
+    author_meta = book.get_metadata("DC", "creator")
+    try:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise SpeakerError(
+            f"Không tạo được thư mục đầu ra: {output_path.parent} ({error})"
+        ) from error
+    build_m4b(
+        [(cache.wav_path(s.id), s.chapter_index) for s in segments],
+        [c.title for c in chapters],
+        output_path,
+        work_dir=cache.dir,
+        title=str(title_meta[0][0]) if title_meta else None,
+        author=str(author_meta[0][0]) if author_meta else None,
+    )
+    failed = sorted(cache.failed)
+    cache.delete()
+    return {"segments": len(segments), "failed": failed}
+
+
+def _ensure_tts() -> None:
+    import importlib.util
+
+    if importlib.util.find_spec("voxcpm") is None:
+        console.print(f"[red]✗ {TTS_INSTALL_HINT}[/]")
+        raise typer.Exit(1)
+    if find_ffmpeg() is None:
+        console.print(f"[red]✗ {FFMPEG_HINT}[/]")
+        raise typer.Exit(1)
+
+
 def _list_model_names(client) -> list[str]:
     return [m.model for m in client.list().models]
 
@@ -247,6 +385,85 @@ def translate(
         )
         for block_id in stats["kept_ids"]:
             console.print(f"    - {block_id}")
+
+
+@app.command()
+def speak(
+    input_file: Path = typer.Argument(...),
+    output: Optional[Path] = typer.Option(None, "--output", "-o", help="File hoặc thư mục đầu ra"),
+    lang: Optional[str] = typer.Option(None, "--lang", help="Ngôn ngữ sách: vi, en hoặc de"),
+    voice: Optional[Path] = typer.Option(None, "--voice", help="File audio mẫu để cố định giọng"),
+    voice_text: Optional[str] = typer.Option(None, "--voice-text", help="Transcript của audio mẫu"),
+    fresh: bool = typer.Option(False, "--fresh", help="Bỏ checkpoint, tạo lại từ đầu"),
+):
+    """Chuyển một ebook thành audiobook M4B bằng VoxCPM (cần cài ditali[tts])."""
+    if not input_file.is_file():
+        console.print(f"[red]Không tìm thấy file: {input_file}[/]")
+        raise typer.Exit(1)
+    if lang is not None and lang not in ("vi", "en", "de"):
+        console.print("[red]--lang chỉ nhận vi, en hoặc de[/]")
+        raise typer.Exit(2)
+    _ensure_tts()
+    output_path = resolve_speak_output(input_file, output)
+    if is_same_file(input_file, output_path):
+        console.print("[red]Không ghi đè file gốc — chọn đường dẫn khác với -o.[/]")
+        raise typer.Exit(1)
+    try:
+        voice_wav, voice_transcript = (
+            resolve_voice("", voice, voice_text) if voice else (None, None)
+        )
+    except SpeakerError as error:
+        console.print(f"[red]{error}[/]")
+        raise typer.Exit(2)
+    speaker = Speaker(voice_wav=voice_wav, voice_text=voice_transcript)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        source_epub = input_file
+        if needs_conversion(input_file):
+            console.print("Đang convert sang EPUB bằng Calibre…")
+            try:
+                source_epub = convert_to_epub(input_file, Path(tmp))
+            except ConverterError as error:
+                console.print(f"[red]{error}[/]")
+                raise typer.Exit(1)
+
+        progress = Progress(
+            TextColumn("[progress.description]{task.description}"),
+            BarColumn(),
+            TaskProgressColumn(),
+            TimeRemainingColumn(),
+            console=console,
+        )
+        try:
+            with progress:
+                task_id = progress.add_task("Đang đọc", total=None)
+                stats = run_speak(
+                    source_epub,
+                    output_path,
+                    speaker,
+                    lang,
+                    fresh,
+                    checkpoint_key_path=input_file,
+                    on_progress=lambda done, total: progress.update(
+                        task_id, completed=done, total=total
+                    ),
+                    on_warning=lambda msg: console.print(f"[yellow]! {msg}[/]"),
+                )
+        except (SpeakerError, AudiobookError) as error:
+            console.print(
+                f"[red]{error}[/]\nTiến độ đã được lưu — chạy lại lệnh để tiếp tục."
+            )
+            raise typer.Exit(1)
+
+    console.print(f"[green]✓ Xong:[/] {output_path}")
+    ok = stats["segments"] - len(stats["failed"])
+    console.print(f"  Đoạn đọc OK: {ok}/{stats['segments']}")
+    if stats["failed"]:
+        console.print(
+            "[yellow]  Các đoạn sau lỗi TTS, đã thay bằng khoảng lặng — nên soát tay:[/]"
+        )
+        for segment_id in stats["failed"]:
+            console.print(f"    - {segment_id}")
 
 
 @app.command()

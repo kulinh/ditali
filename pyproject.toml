@@ -12,6 +12,12 @@ dependencies = [
     "platformdirs>=4",
 ]
 
+[project.optional-dependencies]
+tts = [
+    "voxcpm>=2; python_version < '3.13'",
+    "numpy>=1.26; python_version < '3.13'",
+]
+
 [project.scripts]
 ditali = "ditali.cli:app"
 
