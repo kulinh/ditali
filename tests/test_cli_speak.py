@@ -132,3 +132,11 @@ def test_speak_command_missing_file():
     runner = CliRunner()
     result = runner.invoke(app, ["speak", "nope.epub"])
     assert result.exit_code == 1
+
+
+def test_check_reports_tts_status():
+    runner = CliRunner()
+    result = runner.invoke(app, ["check"])
+    # voxcpm chưa cài trong env dev → phải có dòng nhắc TTS (dấu ✓ hoặc !)
+    assert "TTS" in result.output
+    assert "ffmpeg" in result.output

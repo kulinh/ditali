@@ -504,6 +504,23 @@ def check(
             "Cài từ https://calibre-ebook.com/download"
         )
 
+    import importlib.util
+
+    if importlib.util.find_spec("voxcpm") is not None:
+        console.print("[green]✓[/] TTS (voxcpm) đã cài")
+    else:
+        console.print(
+            "[yellow]![/] Chưa cài TTS — chỉ cần cho lệnh speak. "
+            "Cài: uv tool install --force 'ditali[tts]'"
+        )
+    if find_ffmpeg():
+        console.print("[green]✓[/] ffmpeg đã có")
+    else:
+        console.print(
+            "[yellow]![/] Chưa có ffmpeg — chỉ cần cho lệnh speak. "
+            "Cài: brew install ffmpeg"
+        )
+
     raise typer.Exit(1 if problems else 0)
 
 

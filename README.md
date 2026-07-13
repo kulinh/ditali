@@ -30,6 +30,7 @@ miễn phí, offline, không gửi nội dung sách đi đâu.
 | [uv](https://docs.astral.sh/uv/) | để cài đặt |
 | [Ollama](https://ollama.com) | đang chạy (`ollama serve`) |
 | [Calibre](https://calibre-ebook.com/download) | chỉ cần khi dịch PDF/MOBI/AZW3 |
+| [ffmpeg](https://ffmpeg.org) | chỉ cần cho lệnh speak (tạo audiobook) |
 
 Chạy được trên macOS và Windows (phát triển và dùng chính trên macOS).
 
@@ -39,6 +40,10 @@ Chạy được trên macOS và Windows (phát triển và dùng chính trên ma
 git clone https://github.com/kulinh/ditali.git
 cd ditali
 uv tool install .
+
+# Tùy chọn — muốn tạo audiobook (lệnh speak, cần Python 3.11/3.12):
+uv tool install --force '.[tts]'
+brew install ffmpeg
 
 ollama pull gemma3:12b     # hoặc bản Gemma mới hơn / size khác
 ditali check               # kiểm tra môi trường: Ollama, model, Calibre
@@ -56,6 +61,10 @@ ditali translate sach.epub --from de    # ép nguồn tiếng Đức (mặc đ�
 ditali translate sach.epub --model gemma3:27b   # đổi model cho lần chạy này
 ditali translate sach.epub --fresh      # bỏ checkpoint, dịch lại từ đầu
 ditali check                            # chẩn đoán môi trường
+
+ditali speak sach.epub                  # đọc sách gốc (EN/DE) → sach.m4b
+ditali speak sach.vi.epub               # đọc bản dịch tiếng Việt
+ditali speak sach.epub --voice giong.wav --voice-text "transcript của mẫu"
 ```
 
 Trong lúc dịch có thanh tiến độ (số block đã dịch / tổng, thời gian còn lại).
@@ -94,6 +103,16 @@ Kiến trúc module tách rời (`converter` → `extractor` → `translator` +
 `checkpoint` → `builder`, CLI ở `cli.py`), backend dịch cô lập trong một
 class nên sau này thêm backend API (Claude/GPT) không đụng phần còn lại.
 
+## Audiobook (speak)
+
+`ditali speak` chuyển ebook thành audiobook M4B có chương, chạy hoàn toàn
+local bằng [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) (hỗ trợ 30 ngôn
+ngữ, có vi/en/de); lần chạy đầu sẽ tải model từ HuggingFace. Trên Mac tốc độ
+khoảng 1.5–2× thời lượng audio — sách dài cứ để chạy qua đêm, Ctrl+C và resume
+thoải mái như translate. Đoạn nào TTS hỏng sẽ được thay bằng khoảng lặng và
+liệt kê cuối phiên để soát tay. Giọng đọc cố định nhờ giọng mẫu đóng gói trong
+`src/ditali/voices/` (tạo bằng `scripts/make_voices.py`).
+
 ## Giới hạn đã biết
 
 - Chất lượng Đức→Việt của Gemma local kém hơn Anh→Việt.
@@ -101,12 +120,14 @@ class nên sau này thêm backend API (Claude/GPT) không đụng phần còn l�
   giới hạn của Calibre/PDF, không phải của tool.
 - Thuộc tính `xml:lang` từng chương vẫn giữ ngôn ngữ gốc (một số app đọc
   TTS có thể chọn sai giọng đọc) — sẽ sửa ở bản sau.
+- TTS chưa normalize số/viết tắt/công thức — tên riêng và số đọc có thể
+  chưa chuẩn.
 
 ## Phát triển
 
 ```bash
 uv sync
-uv run pytest      # 78 test, không cần Ollama/Calibre thật (dùng fake client)
+uv run pytest      # 127 test, không cần Ollama/Calibre/VoxCPM thật (dùng fake)
 ```
 
 Spec thiết kế và kế hoạch triển khai nằm trong `docs/superpowers/`.
