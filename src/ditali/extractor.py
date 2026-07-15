@@ -76,6 +76,20 @@ def extract_blocks_from_html(html: str, doc_href: str) -> list[Block]:
     ]
 
 
+def select_page_range(
+    blocks: list[Block], start_page: int | None, end_page: int | None
+) -> list[Block]:
+    """Blocks belonging to documents start_page..end_page (1-based).
+
+    A "page" is one document with translatable blocks, in extraction order —
+    the closest stable unit an EPUB offers, since display pages depend on the
+    reader. None means unbounded on that side.
+    """
+    hrefs = list(dict.fromkeys(b.doc_href for b in blocks))
+    selected = set(hrefs[(start_page or 1) - 1 : end_page])
+    return [b for b in blocks if b.doc_href in selected]
+
+
 def _is_nav(item) -> bool:
     return isinstance(item, epub.EpubNav) or "nav" in (getattr(item, "properties", None) or [])
 

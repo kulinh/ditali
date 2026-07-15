@@ -109,6 +109,7 @@ ditali translate sach.pdf -o ~/Books/           # convert bằng Calibre rồi d
 ditali translate sach.epub --from de            # ép nguồn tiếng Đức
 ditali translate sach.epub --model gemma3:27b   # đổi model cho lần chạy này
 ditali translate sach.epub --fresh              # bỏ checkpoint, dịch lại từ đầu
+ditali translate sach.epub --start-page 10 --end-page 50  # chỉ dịch trang 10–50
 ```
 
 | Option | Ý nghĩa |
@@ -117,6 +118,13 @@ ditali translate sach.epub --fresh              # bỏ checkpoint, dịch lại 
 | `--from` | Ngôn ngữ nguồn `en`/`de` (mặc định: tự nhận diện) |
 | `--model` | Model Ollama, override config |
 | `--fresh` | Bỏ checkpoint, dịch lại từ đầu |
+| `--start-page` | Dịch từ trang thứ N (mặc định: từ đầu sách) |
+| `--end-page` | Dịch đến hết trang thứ N (mặc định: đến cuối sách) |
+
+EPUB không có khái niệm trang cố định, nên "trang" ở đây là một document trong
+sách — mỗi file HTML, thường tương ứng một chương. Phần ngoài khoảng chọn được
+giữ nguyên bản gốc trong file xuất ra; khi dịch một phần, tựa sách và mục lục
+cũng giữ nguyên.
 
 Kết thúc phiên sẽ có tóm tắt: bao nhiêu block dịch OK, bao nhiêu block mất
 định dạng inline, bao nhiêu block giữ nguyên gốc (kèm vị trí để soát tay).

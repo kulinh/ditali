@@ -23,7 +23,7 @@ from .checkpoint import AudioCache, Checkpoint
 from .chunker import chunk_blocks
 from .config import ConfigError, load_config
 from .converter import ConverterError, convert_to_epub, find_ebook_convert, needs_conversion
-from .extractor import Block, extract_blocks
+from .extractor import Block, extract_blocks, select_page_range
 from .lang import detect_language
 from .speaker import TTS_INSTALL_HINT, Speaker, SpeakerError, bundled_voice, resolve_voice
 from .translator import LANG_NAMES, TranslationError, Translator, make_batches, strip_tags
@@ -91,6 +91,8 @@ def run_translation(
     translator: Translator,
     source_lang: str | None,
     fresh: bool,
+    start_page: int | None = None,
+    end_page: int | None = None,
     checkpoint_key_path: Path | None = None,
     checkpoint_dir: Path | None = None,
     on_progress: Callable[[int, int], None] | None = None,
@@ -109,7 +111,14 @@ def run_translation(
     blocks = extract_blocks(book)
     if not blocks:
         raise TranslationError("Không tìm thấy văn bản nào để dịch trong file này.")
-    lang = source_lang or detect_source_language(book, blocks)
+    selected = select_page_range(blocks, start_page, end_page)
+    if not selected:
+        total_docs = len(dict.fromkeys(b.doc_href for b in blocks))
+        raise TranslationError(
+            f"Khoảng trang không trúng phần nào — sách chỉ có {total_docs} trang "
+            "(mỗi trang là một document/chương trong EPUB)."
+        )
+    lang = source_lang or detect_source_language(book, selected)
 
     try:
         cp = Checkpoint(checkpoint_key_path or epub_path, translator.model, directory=checkpoint_dir)
@@ -123,8 +132,8 @@ def run_translation(
             "bản dịch sẽ lẫn hai model. Dùng --fresh nếu muốn dịch lại từ đầu."
         )
 
-    pending = [b for b in blocks if b.id not in cp.translations]
-    total = len(blocks)
+    pending = [b for b in selected if b.id not in cp.translations]
+    total = len(selected)
     done = total - len(pending)
     if on_progress:
         on_progress(done, total)
@@ -134,7 +143,12 @@ def run_translation(
         if on_progress:
             on_progress(done, total)
 
-    title, meta_map = _translate_metadata(book, translator, lang)
+    # Partial range: leave title/TOC untranslated so the table of contents
+    # doesn't point at untranslated chapters with Vietnamese labels.
+    if len(selected) == len(blocks):
+        title, meta_map = _translate_metadata(book, translator, lang)
+    else:
+        title, meta_map = None, {}
 
     builder.translated_book(book, {bid: t.text for bid, t in cp.translations.items()})
     if title and title in meta_map:
@@ -314,6 +328,12 @@ def translate(
     source: Optional[str] = typer.Option(None, "--from", help="Ngôn ngữ nguồn: en hoặc de"),
     model: Optional[str] = typer.Option(None, "--model", help="Model Ollama"),
     fresh: bool = typer.Option(False, "--fresh", help="Bỏ checkpoint, dịch lại từ đầu"),
+    start_page: Optional[int] = typer.Option(
+        None, "--start-page", min=1, help="Dịch từ trang (document/chương) thứ N"
+    ),
+    end_page: Optional[int] = typer.Option(
+        None, "--end-page", min=1, help="Dịch đến hết trang (document/chương) thứ N"
+    ),
 ):
     """Dịch một ebook sang tiếng Việt, xuất ra EPUB."""
     if not input_file.is_file():
@@ -321,6 +341,9 @@ def translate(
         raise typer.Exit(1)
     if source is not None and source not in ("en", "de"):
         console.print("[red]--from chỉ nhận en hoặc de[/]")
+        raise typer.Exit(2)
+    if start_page is not None and end_page is not None and start_page > end_page:
+        console.print("[red]--start-page phải nhỏ hơn hoặc bằng --end-page[/]")
         raise typer.Exit(2)
     try:
         cfg = load_config()
@@ -362,6 +385,8 @@ def translate(
                     translator,
                     source,
                     fresh,
+                    start_page=start_page,
+                    end_page=end_page,
                     checkpoint_key_path=input_file,
                     on_progress=lambda done, total: progress.update(
                         task_id, completed=done, total=total

@@ -1,6 +1,12 @@
 from ebooklib import epub
 
-from ditali.extractor import Block, extract_blocks, extract_blocks_from_html, is_translatable
+from ditali.extractor import (
+    Block,
+    extract_blocks,
+    extract_blocks_from_html,
+    is_translatable,
+    select_page_range,
+)
 
 HTML = (
     "<html><body>"
@@ -92,3 +98,36 @@ def test_extract_blocks_from_sample_epub(sample_epub):
     assert "42" not in [t.strip() for t in texts]
     # nav document skipped: no duplicate "Chapter One" beyond the h1s
     assert texts.count("Chapter One") == 1
+
+
+def _range_blocks():
+    return [
+        Block("a.xhtml#0", "a.xhtml", 0, "a0"),
+        Block("a.xhtml#1", "a.xhtml", 1, "a1"),
+        Block("b.xhtml#0", "b.xhtml", 0, "b0"),
+        Block("c.xhtml#0", "c.xhtml", 0, "c0"),
+    ]
+
+
+def test_select_page_range_slices_by_document():
+    blocks = _range_blocks()
+    assert select_page_range(blocks, 2, 3) == blocks[2:4]
+
+
+def test_select_page_range_start_only_goes_to_end():
+    blocks = _range_blocks()
+    assert select_page_range(blocks, 2, None) == blocks[2:]
+
+
+def test_select_page_range_end_only_starts_at_beginning():
+    blocks = _range_blocks()
+    assert select_page_range(blocks, None, 1) == blocks[:2]
+
+
+def test_select_page_range_none_none_returns_all():
+    blocks = _range_blocks()
+    assert select_page_range(blocks, None, None) == blocks
+
+
+def test_select_page_range_beyond_book_is_empty():
+    assert select_page_range(_range_blocks(), 4, 9) == []
