@@ -266,3 +266,75 @@ def test_fresh_retranslates_everything(sample_epub, tmp_path):
         checkpoint_dir=cp_dir,
     )
     assert "SEEDED" not in all_text(tmp_path / "o.epub")
+
+
+def test_page_range_translates_only_selected_documents(sample_epub, tmp_path):
+    out = tmp_path / "o.epub"
+    run_translation(
+        sample_epub, out, make_translator(), "en", False,
+        checkpoint_dir=tmp_path / "cp",
+        start_page=2, end_page=2,
+    )
+    text = all_text(out)
+    assert "VI:The end of the story." in text  # ch2 translated
+    assert "The cat sat on the mat." in text  # ch1 kept original
+    assert "VI:The cat" not in text
+
+
+def test_partial_page_range_keeps_title_and_toc_untranslated(sample_epub, tmp_path):
+    out = tmp_path / "o.epub"
+    run_translation(
+        sample_epub, out, make_translator(), "en", False,
+        checkpoint_dir=tmp_path / "cp",
+        start_page=2,
+    )
+    result = epub.read_epub(str(out), options={"ignore_ncx": True})
+    assert result.get_metadata("DC", "title")[0][0] == "A Little Book"
+
+
+def test_full_page_range_behaves_like_no_range(sample_epub, tmp_path):
+    out = tmp_path / "o.epub"
+    run_translation(
+        sample_epub, out, make_translator(), "en", False,
+        checkpoint_dir=tmp_path / "cp",
+        start_page=1, end_page=2,
+    )
+    result = epub.read_epub(str(out), options={"ignore_ncx": True})
+    assert result.get_metadata("DC", "title")[0][0].startswith("VI:")
+
+
+def test_page_range_beyond_book_raises(sample_epub, tmp_path):
+    with pytest.raises(TranslationError, match="2"):
+        run_translation(
+            sample_epub, tmp_path / "o.epub", make_translator(), "en", False,
+            checkpoint_dir=tmp_path / "cp",
+            start_page=5,
+        )
+
+
+def test_page_range_progress_counts_selected_blocks_only(sample_epub, tmp_path):
+    seen = []
+    run_translation(
+        sample_epub, tmp_path / "o.epub", make_translator(), "en", False,
+        checkpoint_dir=tmp_path / "cp",
+        start_page=2, end_page=2,
+        on_progress=lambda done, total: seen.append((done, total)),
+    )
+    book = epub.read_epub(str(sample_epub), options={"ignore_ncx": True})
+    ch2_blocks = [b for b in extract_blocks(book) if b.doc_href == "ch2.xhtml"]
+    assert seen[-1] == (len(ch2_blocks), len(ch2_blocks))
+
+
+def test_translate_cli_rejects_start_after_end(sample_epub):
+    runner = CliRunner()
+    result = runner.invoke(
+        app, ["translate", str(sample_epub), "--start-page", "5", "--end-page", "2"]
+    )
+    assert result.exit_code == 2
+    assert "start-page" in result.output
+
+
+def test_translate_cli_rejects_zero_page(sample_epub):
+    runner = CliRunner()
+    result = runner.invoke(app, ["translate", str(sample_epub), "--start-page", "0"])
+    assert result.exit_code == 2
